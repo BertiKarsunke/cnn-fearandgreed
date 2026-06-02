@@ -7,22 +7,20 @@
 	"name": "cnn-fearandgreed",
 	"main": "src/index.ts",
 	"compatibility_date": "2026-06-02",
-	"migrations": [
-		{
-			"new_sqlite_classes": [
-				"MyDurableObject"
-			],
-			"tag": "v1"
-		}
-	],
-	"durable_objects": {
-		"bindings": [
-			{
-				"class_name": "MyDurableObject",
-				"name": "MY_DURABLE_OBJECT"
-			}
+	"triggers": {
+		"crons": [
+			"0 */6 * * 1-5"
 		]
 	},
+	"vars": {
+		"CHAT_ID": "-4602890598"
+	},
+	"kv_namespaces": [
+		{
+			"binding": "FEAR_AND_GREED_KV",
+			"id": "REPLACE_WITH_KV_NAMESPACE_ID"
+		}
+	],
 	"observability": {
 		"enabled": true
 	},
