@@ -9,7 +9,7 @@ Cloudflare Worker that checks the CNN Fear & Greed Index on a weekday schedule a
 - Compares each new score with the previously stored score.
 - Sends a Telegram message only when the score moves by `+5` or `-5` points or more.
 - Runs from a Cloudflare Cron Trigger: `0 */6 * * 1-5`.
-- Provides a `fetch` endpoint for manual runs and returns JSON with the comparison result.
+- Provides a read-only status endpoint and a token-protected manual run endpoint.
 
 ## Requirements
 
@@ -19,6 +19,7 @@ Cloudflare Worker that checks the CNN Fear & Greed Index on a weekday schedule a
 - Wrangler authentication
 - Telegram bot token
 - Telegram chat ID
+- Manual run token
 
 ## Setup
 
@@ -57,6 +58,12 @@ Store the Telegram bot token as a Cloudflare secret:
 npx wrangler secret put TELEGRAM_BOT_TOKEN
 ```
 
+Store a manual run token as a Cloudflare secret:
+
+```bash
+npx wrangler secret put MANUAL_RUN_TOKEN
+```
+
 Set the Telegram chat ID in `wrangler.jsonc`:
 
 ```jsonc
@@ -91,6 +98,34 @@ Check the deployment bundle without publishing:
 npx wrangler deploy --dry-run
 ```
 
+## Endpoints
+
+Read current health and the last stored KV value:
+
+```bash
+curl https://YOUR_WORKER_URL/
+```
+
+Run the comparison manually:
+
+```bash
+curl -X POST https://YOUR_WORKER_URL/run \
+  -H "Authorization: Bearer YOUR_MANUAL_RUN_TOKEN"
+```
+
+Preview a manual run without sending Telegram or updating KV:
+
+```bash
+curl -X POST "https://YOUR_WORKER_URL/run?dryRun=true" \
+  -H "Authorization: Bearer YOUR_MANUAL_RUN_TOKEN"
+```
+
+The manual token can also be passed as a query string:
+
+```bash
+curl -X POST "https://YOUR_WORKER_URL/run?token=YOUR_MANUAL_RUN_TOKEN"
+```
+
 ## Deployment
 
 Deploy to Cloudflare:
@@ -115,15 +150,20 @@ On each run:
 4. If the absolute difference is at least `5`, send a Telegram alert.
 5. Store the current score in KV.
 
-The manual `fetch` endpoint returns a result like:
+The manual run endpoint returns a result like:
 
 ```json
 {
+  "ok": true,
   "formattedDate": "2026-06-03",
   "currentScore": 42.1,
+  "currentRating": "fear",
   "previousScore": 36.8,
+  "previousDate": "2026-06-02",
   "difference": 5.3,
-  "notified": true
+  "notified": true,
+  "dryRun": false,
+  "source": "manual"
 }
 ```
 
@@ -150,7 +190,7 @@ CNN Fear & Greed Index를 평일 스케줄로 확인하고, 직전에 저장된 
 - 새로 조회한 수치와 이전 저장 수치를 비교합니다.
 - 변동폭이 `+5` 또는 `-5` 이상일 때만 Telegram 메시지를 보냅니다.
 - Cloudflare Cron Trigger `0 */6 * * 1-5`로 실행됩니다.
-- 수동 실행용 `fetch` endpoint가 있으며 비교 결과를 JSON으로 반환합니다.
+- 읽기 전용 상태 endpoint와 토큰으로 보호되는 수동 실행 endpoint를 제공합니다.
 
 ## 필요 조건
 
@@ -160,6 +200,7 @@ CNN Fear & Greed Index를 평일 스케줄로 확인하고, 직전에 저장된 
 - Wrangler 로그인
 - Telegram 봇 토큰
 - Telegram chat ID
+- 수동 실행 토큰
 
 ## 설정
 
@@ -198,6 +239,12 @@ Telegram 봇 토큰은 Cloudflare secret으로 저장합니다:
 npx wrangler secret put TELEGRAM_BOT_TOKEN
 ```
 
+수동 실행 토큰도 Cloudflare secret으로 저장합니다:
+
+```bash
+npx wrangler secret put MANUAL_RUN_TOKEN
+```
+
 Telegram chat ID는 `wrangler.jsonc`에 설정합니다:
 
 ```jsonc
@@ -232,6 +279,34 @@ npx tsc --noEmit
 npx wrangler deploy --dry-run
 ```
 
+## Endpoint
+
+현재 health와 마지막 KV 저장값을 조회합니다:
+
+```bash
+curl https://YOUR_WORKER_URL/
+```
+
+수동으로 비교를 실행합니다:
+
+```bash
+curl -X POST https://YOUR_WORKER_URL/run \
+  -H "Authorization: Bearer YOUR_MANUAL_RUN_TOKEN"
+```
+
+Telegram 전송과 KV 저장 없이 미리 확인합니다:
+
+```bash
+curl -X POST "https://YOUR_WORKER_URL/run?dryRun=true" \
+  -H "Authorization: Bearer YOUR_MANUAL_RUN_TOKEN"
+```
+
+수동 실행 토큰은 query string으로도 전달할 수 있습니다:
+
+```bash
+curl -X POST "https://YOUR_WORKER_URL/run?token=YOUR_MANUAL_RUN_TOKEN"
+```
+
 ## 배포
 
 Cloudflare에 배포합니다:
@@ -256,15 +331,20 @@ last-fear-and-greed-index
 4. 절대 변동폭이 `5` 이상이면 Telegram 알림을 보냅니다.
 5. 현재 수치를 KV에 저장합니다.
 
-수동 `fetch` endpoint는 다음과 같은 JSON을 반환합니다:
+수동 실행 endpoint는 다음과 같은 JSON을 반환합니다:
 
 ```json
 {
+  "ok": true,
   "formattedDate": "2026-06-03",
   "currentScore": 42.1,
+  "currentRating": "fear",
   "previousScore": 36.8,
+  "previousDate": "2026-06-02",
   "difference": 5.3,
-  "notified": true
+  "notified": true,
+  "dryRun": false,
+  "source": "manual"
 }
 ```
 
