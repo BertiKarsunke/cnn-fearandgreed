@@ -8,6 +8,7 @@ Cloudflare Worker that checks the CNN Fear & Greed Index on a weekday schedule a
 - Stores the latest index score in Cloudflare Workers KV.
 - Compares each new score with the previously stored score.
 - Sends a Telegram message only when the score moves by `+5` or `-5` points or more.
+- During the KRX night session (18:00–06:00 KST), also checks the KOSPI200 night futures price and sends a Telegram alert when it moves by `0.5%` or more from the last stored price of the same session.
 - Runs from a Cloudflare Cron Trigger: `0 */6 * * 1-5`.
 - Provides a read-only status endpoint and a token-protected manual run endpoint.
 
@@ -150,6 +151,19 @@ On each run:
 4. If the absolute difference is at least `5`, send a Telegram alert.
 5. Store the current score in KV.
 
+### KOSPI200 night futures
+
+During the KRX night session (18:00–06:00 KST), each run also checks the KOSPI200 night futures price from the nightkospi.com quote API. The latest price is stored under this KV key:
+
+```text
+last-kospi-night-futures
+```
+
+1. Outside the night session window, the futures check is skipped.
+2. The first check of a session only stores the current price as the baseline.
+3. On later checks in the same session, a Telegram alert is sent when the price moves by `0.5%` or more from the last stored price.
+4. The current price is stored in KV after every check.
+
 The manual run endpoint returns a result like:
 
 ```json
@@ -163,7 +177,21 @@ The manual run endpoint returns a result like:
   "difference": 5.3,
   "notified": true,
   "dryRun": false,
-  "source": "manual"
+  "source": "manual",
+  "kospiNightFutures": {
+    "sessionDate": "2026-06-03",
+    "formattedDate": "2026-06-04",
+    "currentPrice": 858.9,
+    "changePercent": -0.01,
+    "previousPrice": 853.75,
+    "previousDate": "2026-06-03",
+    "difference": 5.15,
+    "differencePercent": 0.6,
+    "notified": true,
+    "skipped": false,
+    "dryRun": false,
+    "source": "manual"
+  }
 }
 ```
 
@@ -189,6 +217,7 @@ CNN Fear & Greed Index를 평일 스케줄로 확인하고, 직전에 저장된 
 - 최신 index 수치를 Cloudflare Workers KV에 저장합니다.
 - 새로 조회한 수치와 이전 저장 수치를 비교합니다.
 - 변동폭이 `+5` 또는 `-5` 이상일 때만 Telegram 메시지를 보냅니다.
+- KRX 야간 세션(18:00–06:00 KST)에는 코스피200 야간선물 가격도 확인해, 같은 세션의 이전 저장가 대비 `0.5%` 이상 변동하면 Telegram 알림을 보냅니다.
 - Cloudflare Cron Trigger `0 */6 * * 1-5`로 실행됩니다.
 - 읽기 전용 상태 endpoint와 토큰으로 보호되는 수동 실행 endpoint를 제공합니다.
 
@@ -331,6 +360,19 @@ last-fear-and-greed-index
 4. 절대 변동폭이 `5` 이상이면 Telegram 알림을 보냅니다.
 5. 현재 수치를 KV에 저장합니다.
 
+### 코스피200 야간선물
+
+KRX 야간 세션(18:00–06:00 KST)에는 nightkospi.com 시세 API에서 코스피200 야간선물 가격도 확인합니다. 최신 가격은 아래 KV key에 저장됩니다:
+
+```text
+last-kospi-night-futures
+```
+
+1. 야간 세션 시간대가 아니면 선물 확인을 건너뜁니다.
+2. 세션의 첫 확인에서는 현재가만 기준값으로 저장합니다.
+3. 같은 세션의 이후 확인에서 이전 저장가 대비 `0.5%` 이상 변동하면 Telegram 알림을 보냅니다.
+4. 확인할 때마다 현재가를 KV에 저장합니다.
+
 수동 실행 endpoint는 다음과 같은 JSON을 반환합니다:
 
 ```json
@@ -344,7 +386,21 @@ last-fear-and-greed-index
   "difference": 5.3,
   "notified": true,
   "dryRun": false,
-  "source": "manual"
+  "source": "manual",
+  "kospiNightFutures": {
+    "sessionDate": "2026-06-03",
+    "formattedDate": "2026-06-04",
+    "currentPrice": 858.9,
+    "changePercent": -0.01,
+    "previousPrice": 853.75,
+    "previousDate": "2026-06-03",
+    "difference": 5.15,
+    "differencePercent": 0.6,
+    "notified": true,
+    "skipped": false,
+    "dryRun": false,
+    "source": "manual"
+  }
 }
 ```
 
