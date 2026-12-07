@@ -90,7 +90,9 @@ const KOSPI_NIGHT_FUTURES_API_URL = "https://nightkospi.com/api/futures/quote";
 const LAST_KOSPI_NIGHT_FUTURES_KEY = "last-kospi-night-futures";
 const KOSPI_NIGHT_FUTURES_NOTIFICATION_THRESHOLD_PERCENT = 0.5;
 const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
-const CRON_SCHEDULE = "0 */6 * * 1-5";
+const CRON_SCHEDULE = "0 */6 * * MON-FRI";
+// Keep this expression in sync with triggers.crons in wrangler.jsonc.
+const KOSPI_NIGHT_FUTURES_CRON = "*/30 9-20 * * MON-FRI";
 
 function formatDate(date: Date): string {
 	return date.toISOString().split("T")[0];
@@ -503,6 +505,22 @@ async function getStatus(env: WorkerEnv): Promise<Response> {
 
 export default {
 	async scheduled(event, env, ctx): Promise<void> {
+		if (event.cron === KOSPI_NIGHT_FUTURES_CRON) {
+			try {
+				const futuresResult = await processKospiNightFutures(env, "scheduled", false, new Date(event.scheduledTime));
+				console.log(
+					futuresResult.notified
+						? `KOSPI night futures message sent for ${futuresResult.formattedDate}`
+						: `KOSPI night futures message skipped for ${futuresResult.formattedDate}`,
+				);
+			} catch (error) {
+				console.error("Scheduled KOSPI night futures run failed", error);
+				throw error;
+			}
+
+			return;
+		}
+
 		try {
 			const result = await processFearAndGreedIndex(env, "scheduled", false, new Date(event.scheduledTime));
 			console.log(
@@ -513,17 +531,6 @@ export default {
 		} catch (error) {
 			console.error("Scheduled CNN Fear & Greed Index run failed", error);
 			throw error;
-		}
-
-		try {
-			const futuresResult = await processKospiNightFutures(env, "scheduled", false, new Date(event.scheduledTime));
-			console.log(
-				futuresResult.notified
-					? `KOSPI night futures message sent for ${futuresResult.formattedDate}`
-					: `KOSPI night futures message skipped for ${futuresResult.formattedDate}`,
-			);
-		} catch (error) {
-			console.error("Scheduled KOSPI night futures run failed", error);
 		}
 	},
 
