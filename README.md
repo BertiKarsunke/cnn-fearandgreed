@@ -8,8 +8,8 @@ Cloudflare Worker that checks the CNN Fear & Greed Index on a weekday schedule a
 - Stores the latest index score in Cloudflare Workers KV.
 - Compares each new score with the previously stored score.
 - Sends a Telegram message only when the score moves by `+5` or `-5` points or more.
-- During the KRX night session (18:00–06:00 KST), also checks the KOSPI200 night futures price and sends a Telegram alert when it moves by `0.5%` or more from the last stored price of the same session.
-- Runs from a Cloudflare Cron Trigger: `0 */6 * * 1-5`.
+- Checks the KOSPI200 night futures price every 30 minutes during sessions starting Monday through Friday (18:00–06:00 KST), and sends a Telegram alert when it moves by `0.5%` or more from the last stored price of the same session.
+- Uses separate Cloudflare Cron Triggers: `0 */6 * * MON-FRI` for CNN only and `*/30 9-20 * * MON-FRI` for night futures only.
 - Provides a read-only status endpoint and a token-protected manual run endpoint.
 
 ## Requirements
@@ -153,7 +153,7 @@ On each run:
 
 ### KOSPI200 night futures
 
-During the KRX night session (18:00–06:00 KST), each run also checks the KOSPI200 night futures price from the nightkospi.com quote API. The latest price is stored under this KV key:
+The dedicated night futures cron checks the KOSPI200 night futures price from the nightkospi.com quote API every 30 minutes from 18:00 to 05:30 KST for sessions starting Monday through Friday. The 6-hour CNN cron does not check futures; manual runs still check both. The latest price is stored under this KV key:
 
 ```text
 last-kospi-night-futures
@@ -197,13 +197,16 @@ The manual run endpoint returns a result like:
 
 ## Configuration
 
-Current cron schedule:
+Current cron schedules (UTC):
 
 ```cron
-0 */6 * * 1-5
+0 */6 * * MON-FRI
+*/30 9-20 * * MON-FRI
 ```
 
-This runs every 6 hours from Monday through Friday in UTC.
+The first cron checks CNN only every 6 hours from Monday through Friday in UTC. The second checks night futures only every 30 minutes from 09:00 to 20:30 UTC, corresponding to 18:00 KST on Monday through Friday through 05:30 KST the next morning (including Saturday morning).
+
+Cloudflare uses `1` for Sunday in numeric weekdays; `MON-FRI` makes the intended weekdays explicit.
 
 ---
 
@@ -217,8 +220,8 @@ CNN Fear & Greed Index를 평일 스케줄로 확인하고, 직전에 저장된 
 - 최신 index 수치를 Cloudflare Workers KV에 저장합니다.
 - 새로 조회한 수치와 이전 저장 수치를 비교합니다.
 - 변동폭이 `+5` 또는 `-5` 이상일 때만 Telegram 메시지를 보냅니다.
-- KRX 야간 세션(18:00–06:00 KST)에는 코스피200 야간선물 가격도 확인해, 같은 세션의 이전 저장가 대비 `0.5%` 이상 변동하면 Telegram 알림을 보냅니다.
-- Cloudflare Cron Trigger `0 */6 * * 1-5`로 실행됩니다.
+- 월~금 시작하는 KRX 야간 세션(18:00–06:00 KST)에 코스피200 야간선물 가격을 30분마다 확인해, 같은 세션의 이전 저장가 대비 `0.5%` 이상 변동하면 Telegram 알림을 보냅니다.
+- Cloudflare Cron Trigger를 CNN 전용 `0 */6 * * MON-FRI`와 야간선물 전용 `*/30 9-20 * * MON-FRI`로 나누어 실행합니다.
 - 읽기 전용 상태 endpoint와 토큰으로 보호되는 수동 실행 endpoint를 제공합니다.
 
 ## 필요 조건
@@ -362,7 +365,7 @@ last-fear-and-greed-index
 
 ### 코스피200 야간선물
 
-KRX 야간 세션(18:00–06:00 KST)에는 nightkospi.com 시세 API에서 코스피200 야간선물 가격도 확인합니다. 최신 가격은 아래 KV key에 저장됩니다:
+야간선물 전용 cron은 월~금 시작하는 야간 세션의 18:00부터 다음 날 05:30 KST까지 nightkospi.com 시세 API에서 코스피200 야간선물 가격을 30분마다 확인합니다. 6시간 CNN cron은 선물을 조회하지 않으며, 수동 실행은 기존처럼 CNN과 선물을 모두 확인합니다. 최신 가격은 아래 KV key에 저장됩니다:
 
 ```text
 last-kospi-night-futures
@@ -406,10 +409,13 @@ last-kospi-night-futures
 
 ## 스케줄
 
-현재 cron 설정:
+현재 cron 설정(UTC):
 
 ```cron
-0 */6 * * 1-5
+0 */6 * * MON-FRI
+*/30 9-20 * * MON-FRI
 ```
 
-UTC 기준 월요일부터 금요일까지 6시간마다 실행됩니다.
+첫 번째 cron은 UTC 기준 월~금 6시간마다 CNN만 확인합니다. 두 번째 cron은 UTC 월~금 09:00부터 20:30까지 30분마다 야간선물만 확인하며, KST 월~금 18:00부터 다음 날 05:30까지에 해당합니다(토요일 새벽 포함).
+
+Cloudflare의 숫자 요일에서 `1`은 일요일이므로, 월~금은 `MON-FRI`로 명시합니다.
