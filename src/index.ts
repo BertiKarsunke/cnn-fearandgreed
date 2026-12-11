@@ -161,14 +161,18 @@ function buildMessage(
 	formattedDate: string,
 	storedIndex: StoredFearAndGreedIndex,
 	difference: number,
+	ratingChanged: boolean,
 ): string {
 	const fearAndGreed = data.fear_and_greed;
 	const direction = difference > 0 ? "+" : "";
 	const movementLabel = getMovementLabel(difference);
+	const rating = ratingChanged
+		? `${storedIndex.rating.trim().toUpperCase()} → ${fearAndGreed.rating.trim().toUpperCase()}`
+		: fearAndGreed.rating.toUpperCase();
 
 	return `📊 *CNN Fear & Greed Index (${formattedDate})*
 
-- 🌡 *현재 수치:* ${formatScore(fearAndGreed.score)} (${fearAndGreed.rating.toUpperCase()})
+- 🌡 *현재 수치:* ${formatScore(fearAndGreed.score)} (${rating})
 - 🧭 *이전 저장 수치:* ${formatScore(storedIndex.score)} (${storedIndex.date})
 - 📊 *변동폭:* ${movementLabel} ${direction}${formatScore(difference)}
 - 📉 *어제:* ${formatScore(fearAndGreed.previous_close)}
@@ -350,10 +354,12 @@ async function processFearAndGreedIndex(env: WorkerEnv, source: RunSource, dryRu
 	}
 
 	const difference = currentScore - storedIndex.score;
-	const shouldNotify = Math.abs(difference) >= NOTIFICATION_THRESHOLD;
+	const previousRating = storedIndex.rating.trim().toLowerCase();
+	const ratingChanged = previousRating !== "" && previousRating !== "unknown" && previousRating !== currentRating.trim().toLowerCase();
+	const shouldNotify = Math.abs(difference) >= NOTIFICATION_THRESHOLD || ratingChanged;
 
 	if (shouldNotify && !dryRun) {
-		const message = buildMessage(data, formattedDate, storedIndex, difference);
+		const message = buildMessage(data, formattedDate, storedIndex, difference, ratingChanged);
 
 		await sendTelegramMessage(env, message);
 	}
