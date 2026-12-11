@@ -90,7 +90,7 @@ const KOSPI_NIGHT_FUTURES_API_URL = "https://nightkospi.com/api/futures/quote";
 const LAST_KOSPI_NIGHT_FUTURES_KEY = "last-kospi-night-futures";
 const KOSPI_NIGHT_FUTURES_NOTIFICATION_THRESHOLD_PERCENT = 0.5;
 const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
-const CRON_SCHEDULE = "0 */6 * * MON-FRI";
+const CRON_SCHEDULE = "0 * * * MON-FRI";
 // Keep this expression in sync with triggers.crons in wrangler.jsonc.
 const KOSPI_NIGHT_FUTURES_CRON = "*/30 9-20 * * MON-FRI";
 
@@ -173,7 +173,7 @@ function buildMessage(
 	return `📊 *CNN Fear & Greed Index (${formattedDate})*
 
 - 🌡 *현재 수치:* ${formatScore(fearAndGreed.score)} (${rating})
-- 🧭 *이전 저장 수치:* ${formatScore(storedIndex.score)} (${storedIndex.date})
+- 🧭 *마지막 알림 수치:* ${formatScore(storedIndex.score)} (${storedIndex.date})
 - 📊 *변동폭:* ${movementLabel} ${direction}${formatScore(difference)}
 - 📉 *어제:* ${formatScore(fearAndGreed.previous_close)}
 - 🔄 *1주 전:* ${formatScore(fearAndGreed.previous_1_week)}
@@ -362,9 +362,6 @@ async function processFearAndGreedIndex(env: WorkerEnv, source: RunSource, dryRu
 		const message = buildMessage(data, formattedDate, storedIndex, difference, ratingChanged);
 
 		await sendTelegramMessage(env, message);
-	}
-
-	if (!dryRun) {
 		await storeIndex(env, data, formattedDate, source);
 	}
 

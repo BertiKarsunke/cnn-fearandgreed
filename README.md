@@ -1,15 +1,15 @@
 # CNN Fear & Greed Telegram Worker
 
-Cloudflare Worker that checks the CNN Fear & Greed Index on a weekday schedule and sends a Telegram alert only when the index changes by at least 5 points from the last stored value.
+Cloudflare Worker that checks the CNN Fear & Greed Index hourly on weekdays and sends a Telegram alert when the score changes by at least 5 points or the rating changes from the last alert value.
 
 ## Features
 
 - Fetches the CNN Fear & Greed Index from CNN's dataviz API.
-- Stores the latest index score in Cloudflare Workers KV.
-- Compares each new score with the previously stored score.
-- Sends a Telegram message only when the score moves by `+5` or `-5` points or more.
+- Stores the index score and rating in Cloudflare Workers KV on the first run and after each successful alert.
+- Compares each new score and rating with the last alert value (or the initial baseline before the first alert).
+- Sends a Telegram message when the score moves by `+5` or `-5` points or more, or the rating changes.
 - Checks the KOSPI200 night futures price every 30 minutes during sessions starting Monday through Friday (18:00–06:00 KST), and sends a Telegram alert when it moves by `0.5%` or more from the last stored price of the same session.
-- Uses separate Cloudflare Cron Triggers: `0 */6 * * MON-FRI` for CNN only and `*/30 9-20 * * MON-FRI` for night futures only.
+- Uses separate Cloudflare Cron Triggers: `0 * * * MON-FRI` for CNN only and `*/30 9-20 * * MON-FRI` for night futures only.
 - Provides a read-only status endpoint and a token-protected manual run endpoint.
 
 ## Requirements
@@ -137,7 +137,7 @@ npm run deploy
 
 ## Alert Logic
 
-The Worker stores the latest CNN Fear & Greed score under this KV key:
+The Worker stores the CNN Fear & Greed score and rating from the last successful alert (or the initial baseline before the first alert) under this KV key:
 
 ```text
 last-fear-and-greed-index
@@ -145,15 +145,15 @@ last-fear-and-greed-index
 
 On each run:
 
-1. Fetch the current index score.
-2. Read the previous stored score from KV.
-3. If no previous score exists, store the current score and skip Telegram.
-4. If the absolute difference is at least `5`, send a Telegram alert.
-5. Store the current score in KV.
+1. Fetch the current index score and rating.
+2. Read the last alert value from KV.
+3. If no stored value exists, store the current value as the initial baseline and skip Telegram.
+4. If the absolute score difference is at least `5` or the rating changes, send a Telegram alert. Ratings are compared after trimming whitespace and ignoring case; an empty or `unknown` previous rating does not trigger a rating-change alert.
+5. Update the KV baseline only after Telegram sends successfully. Leave it unchanged when no alert is sent or sending fails, so smaller score changes can accumulate. Dry runs never send or write to KV.
 
 ### KOSPI200 night futures
 
-The dedicated night futures cron checks the KOSPI200 night futures price from the nightkospi.com quote API every 30 minutes from 18:00 to 05:30 KST for sessions starting Monday through Friday. The 6-hour CNN cron does not check futures; manual runs still check both. The latest price is stored under this KV key:
+The dedicated night futures cron checks the KOSPI200 night futures price from the nightkospi.com quote API every 30 minutes from 18:00 to 05:30 KST for sessions starting Monday through Friday. The hourly CNN cron does not check futures; manual runs still check both. The latest price is stored under this KV key:
 
 ```text
 last-kospi-night-futures
@@ -200,11 +200,11 @@ The manual run endpoint returns a result like:
 Current cron schedules (UTC):
 
 ```cron
-0 */6 * * MON-FRI
+0 * * * MON-FRI
 */30 9-20 * * MON-FRI
 ```
 
-The first cron checks CNN only every 6 hours from Monday through Friday in UTC. The second checks night futures only every 30 minutes from 09:00 to 20:30 UTC, corresponding to 18:00 KST on Monday through Friday through 05:30 KST the next morning (including Saturday morning).
+The first cron checks CNN only at the top of every hour from Monday through Friday in UTC, corresponding to Monday 09:00 through Saturday 08:00 KST. The second checks night futures only every 30 minutes from 09:00 to 20:30 UTC, corresponding to 18:00 KST on Monday through Friday through 05:30 KST the next morning (including Saturday morning).
 
 Cloudflare uses `1` for Sunday in numeric weekdays; `MON-FRI` makes the intended weekdays explicit.
 
@@ -212,16 +212,16 @@ Cloudflare uses `1` for Sunday in numeric weekdays; `MON-FRI` makes the intended
 
 # CNN Fear & Greed Telegram Worker 한국어 안내
 
-CNN Fear & Greed Index를 평일 스케줄로 확인하고, 직전에 저장된 수치와 비교해 5포인트 이상 변동이 있을 때만 Telegram 알림을 보내는 Cloudflare Worker입니다.
+CNN Fear & Greed Index를 평일 매시간 확인하고, 마지막 알림 시점과 비교해 점수가 5포인트 이상 변동하거나 rating이 바뀌면 Telegram 알림을 보내는 Cloudflare Worker입니다.
 
 ## 주요 기능
 
 - CNN dataviz API에서 Fear & Greed Index를 조회합니다.
-- 최신 index 수치를 Cloudflare Workers KV에 저장합니다.
-- 새로 조회한 수치와 이전 저장 수치를 비교합니다.
-- 변동폭이 `+5` 또는 `-5` 이상일 때만 Telegram 메시지를 보냅니다.
+- 최초 조회와 알림 전송 성공 후에만 index 점수와 rating을 Cloudflare Workers KV에 저장합니다.
+- 새로 조회한 점수와 rating을 마지막 알림 시점 값과 비교합니다(첫 알림 전에는 최초 저장값 기준).
+- 점수 변동폭이 `+5` 또는 `-5` 이상이거나 rating이 바뀌면 Telegram 메시지를 보냅니다.
 - 월~금 시작하는 KRX 야간 세션(18:00–06:00 KST)에 코스피200 야간선물 가격을 30분마다 확인해, 같은 세션의 이전 저장가 대비 `0.5%` 이상 변동하면 Telegram 알림을 보냅니다.
-- Cloudflare Cron Trigger를 CNN 전용 `0 */6 * * MON-FRI`와 야간선물 전용 `*/30 9-20 * * MON-FRI`로 나누어 실행합니다.
+- Cloudflare Cron Trigger를 CNN 전용 `0 * * * MON-FRI`와 야간선물 전용 `*/30 9-20 * * MON-FRI`로 나누어 실행합니다.
 - 읽기 전용 상태 endpoint와 토큰으로 보호되는 수동 실행 endpoint를 제공합니다.
 
 ## 필요 조건
@@ -349,7 +349,7 @@ npm run deploy
 
 ## 알림 로직
 
-Worker는 최신 CNN Fear & Greed 수치를 아래 KV key에 저장합니다:
+Worker는 마지막 알림 전송에 성공한 CNN Fear & Greed 점수와 rating을 아래 KV key에 저장합니다(첫 알림 전에는 최초 저장값이 기준):
 
 ```text
 last-fear-and-greed-index
@@ -357,15 +357,15 @@ last-fear-and-greed-index
 
 실행 순서:
 
-1. 현재 index 수치를 조회합니다.
-2. KV에서 이전 저장 수치를 읽습니다.
-3. 이전 수치가 없으면 현재 수치만 저장하고 Telegram 알림은 보내지 않습니다.
-4. 절대 변동폭이 `5` 이상이면 Telegram 알림을 보냅니다.
-5. 현재 수치를 KV에 저장합니다.
+1. 현재 index 점수와 rating을 조회합니다.
+2. KV에서 마지막 알림 시점 값을 읽습니다.
+3. 저장값이 없으면 현재 값을 최초 기준값으로 저장하고 Telegram 알림은 보내지 않습니다.
+4. 점수의 절대 변동폭이 `5` 이상이거나 rating이 바뀌면 Telegram 알림을 보냅니다. rating은 앞뒤 공백과 대소문자를 무시해 비교하며, 이전 rating이 빈값 또는 `unknown`이면 rating 변경 알림은 보내지 않습니다.
+5. Telegram 전송 성공 후에만 KV 기준값을 갱신합니다. 알림을 보내지 않거나 전송이 실패하면 기준값을 유지하므로 작은 점수 변동도 누적해 비교합니다. dryRun에서는 전송과 KV 저장을 모두 생략합니다.
 
 ### 코스피200 야간선물
 
-야간선물 전용 cron은 월~금 시작하는 야간 세션의 18:00부터 다음 날 05:30 KST까지 nightkospi.com 시세 API에서 코스피200 야간선물 가격을 30분마다 확인합니다. 6시간 CNN cron은 선물을 조회하지 않으며, 수동 실행은 기존처럼 CNN과 선물을 모두 확인합니다. 최신 가격은 아래 KV key에 저장됩니다:
+야간선물 전용 cron은 월~금 시작하는 야간 세션의 18:00부터 다음 날 05:30 KST까지 nightkospi.com 시세 API에서 코스피200 야간선물 가격을 30분마다 확인합니다. 매시간 CNN cron은 선물을 조회하지 않으며, 수동 실행은 기존처럼 CNN과 선물을 모두 확인합니다. 최신 가격은 아래 KV key에 저장됩니다:
 
 ```text
 last-kospi-night-futures
@@ -412,10 +412,10 @@ last-kospi-night-futures
 현재 cron 설정(UTC):
 
 ```cron
-0 */6 * * MON-FRI
+0 * * * MON-FRI
 */30 9-20 * * MON-FRI
 ```
 
-첫 번째 cron은 UTC 기준 월~금 6시간마다 CNN만 확인합니다. 두 번째 cron은 UTC 월~금 09:00부터 20:30까지 30분마다 야간선물만 확인하며, KST 월~금 18:00부터 다음 날 05:30까지에 해당합니다(토요일 새벽 포함).
+첫 번째 cron은 UTC 기준 월~금 매시 정각에 CNN만 확인하며, KST 월요일 09:00부터 토요일 08:00까지 매시 정각에 해당합니다. 두 번째 cron은 UTC 월~금 09:00부터 20:30까지 30분마다 야간선물만 확인하며, KST 월~금 18:00부터 다음 날 05:30까지에 해당합니다(토요일 새벽 포함).
 
 Cloudflare의 숫자 요일에서 `1`은 일요일이므로, 월~금은 `MON-FRI`로 명시합니다.

@@ -9,7 +9,7 @@
 	"compatibility_date": "2026-06-02",
 	"triggers": {
 		"crons": [
-			"0 */6 * * MON-FRI",
+			"0 * * * MON-FRI",
 			"*/30 9-20 * * MON-FRI"
 		]
 	},
