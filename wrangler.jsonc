@@ -9,7 +9,7 @@
 	"compatibility_date": "2026-06-02",
 	"triggers": {
 		"crons": [
-			"0 */6 * * 1-5"
+			"*/10 * * * *"
 		]
 	},
 	"vars": {
