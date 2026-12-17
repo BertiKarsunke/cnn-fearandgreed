@@ -18,6 +18,10 @@ type FearAndGreedResponse = {
 
 type StoredFearAndGreedIndex = {
 	score: number;
+	anchorScore: number;
+	anchorDate: string;
+	stageLevel: number;
+	conditionCount: number;
 	rating: string;
 	date: string;
 	updatedAt: string;
@@ -34,6 +38,15 @@ type SendResult = {
 	notified: boolean;
 	dryRun: boolean;
 	source: RunSource;
+};
+
+type MarketIndicators = {
+	vix: number;
+	qqqDrawdownPercent: number;
+	qqqRsi: number;
+	qqqDeviation200Percent: number;
+	conditions: boolean[];
+	conditionCount: number;
 };
 
 type KospiNightFuturesQuote = {
@@ -57,6 +70,8 @@ type KospiNightFuturesResponse = {
 
 type StoredKospiNightFutures = {
 	price: number;
+	anchorPrice: number;
+	anchorDate: string;
 	changePercent: number;
 	sessionDate: string;
 	date: string;
@@ -90,7 +105,12 @@ const KOSPI_NIGHT_FUTURES_API_URL = "https://nightkospi.com/api/futures/quote";
 const LAST_KOSPI_NIGHT_FUTURES_KEY = "last-kospi-night-futures";
 const KOSPI_NIGHT_FUTURES_NOTIFICATION_THRESHOLD_PERCENT = 0.5;
 const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
-const CRON_SCHEDULE = "0 */6 * * 1-5";
+const CRON_SCHEDULE = "*/10 * * * *";
+const STAGE_THRESHOLDS = [20, 15, 10, 5];
+const VIX_THRESHOLD = 40;
+const QQQ_DRAWDOWN_THRESHOLD_PERCENT = -30;
+const QQQ_RSI_THRESHOLD = 30;
+const QQQ_DEVIATION200_THRESHOLD_PERCENT = -20;
 
 function formatDate(date: Date): string {
 	return date.toISOString().split("T")[0];
@@ -154,11 +174,16 @@ function getMovementLabel(difference: number): string {
 	return "변동 없음";
 }
 
+function getStageLevel(score: number): number {
+	return STAGE_THRESHOLDS.filter((threshold) => score < threshold).length;
+}
+
 function buildMessage(
 	data: FearAndGreedResponse,
 	formattedDate: string,
 	storedIndex: StoredFearAndGreedIndex,
 	difference: number,
+	stageNote: string | null = null,
 ): string {
 	const fearAndGreed = data.fear_and_greed;
 	const direction = difference > 0 ? "+" : "";
@@ -167,8 +192,8 @@ function buildMessage(
 	return `📊 *CNN Fear & Greed Index (${formattedDate})*
 
 - 🌡 *현재 수치:* ${formatScore(fearAndGreed.score)} (${fearAndGreed.rating.toUpperCase()})
-- 🧭 *이전 저장 수치:* ${formatScore(storedIndex.score)} (${storedIndex.date})
-- 📊 *변동폭:* ${movementLabel} ${direction}${formatScore(difference)}
+- 🧭 *마지막 알림 수치:* ${formatScore(storedIndex.score)} (${storedIndex.date})
+- 📊 *변동폭:* ${movementLabel} ${direction}${formatScore(difference)} (마지막 알림 기준)${stageNote ? `\n- 🚨 *단계:* ${stageNote}` : ""}
 - 📉 *어제:* ${formatScore(fearAndGreed.previous_close)}
 - 🔄 *1주 전:* ${formatScore(fearAndGreed.previous_1_week)}
 - 📆 *1달 전:* ${formatScore(fearAndGreed.previous_1_month)}
@@ -191,7 +216,7 @@ function buildKospiNightFuturesMessage(
 	return `🌙 *코스피200 야간선물 (${formattedDate})*
 
 - 📈 *현재가:* ${formatPrice(quote.currentPrice)} (${changeDirection}${formatPercent(quote.changePercent)}%)
-- 🧭 *이전 저장가:* ${formatPrice(storedFutures.price)} (${storedFutures.date})
+- 🧭 *마지막 알림가:* ${formatPrice(storedFutures.price)} (${storedFutures.date})
 - 📊 *변동폭:* ${movementLabel} ${direction}${formatPrice(difference)} (${direction}${formatPercent(differencePercent)}%)
 - 🔙 *주간 종가:* ${formatPrice(quote.prevClose)}
 - 📦 *거래량:* ${quote.volume.toLocaleString("en-US")}
@@ -214,6 +239,88 @@ async function fetchFearAndGreed(formattedDate: string): Promise<FearAndGreedRes
 	}
 
 	return response.json();
+}
+
+async function fetchYahooDaily(symbol: string): Promise<{ price: number; closes: number[] }> {
+	const response = await fetch(
+		`https://query1.finance.yahoo.com/v8/finance/chart/${symbol}?range=2y&interval=1d`,
+		{ headers: { "User-Agent": "Mozilla/5.0" } },
+	);
+
+	if (!response.ok) {
+		throw new Error(`Failed to fetch Yahoo chart ${symbol}: ${response.status}`);
+	}
+
+	const body = (await response.json()) as {
+		chart: {
+			result: Array<{
+				meta: { regularMarketPrice: number };
+				indicators: { adjclose?: Array<{ adjclose: Array<number | null> }>; quote: Array<{ close: Array<number | null> }> };
+			}>;
+		};
+	};
+	const result = body.chart.result[0];
+	const raw = result.indicators.adjclose?.[0]?.adjclose ?? result.indicators.quote[0].close;
+	const closes = raw.filter((value): value is number => typeof value === "number");
+
+	return { price: result.meta.regularMarketPrice, closes };
+}
+
+function computeRsi(closes: number[], period = 14): number {
+	let gain = 0;
+	let loss = 0;
+
+	for (let i = closes.length - period; i < closes.length; i++) {
+		const change = closes[i] - closes[i - 1];
+		if (change > 0) gain += change;
+		else loss -= change;
+	}
+
+	if (loss === 0) return 100;
+	const rs = gain / period / (loss / period);
+	return 100 - 100 / (1 + rs);
+}
+
+async function fetchMarketIndicators(fearScore: number): Promise<MarketIndicators | null> {
+	try {
+		const [vixData, qqqData] = await Promise.all([fetchYahooDaily("%5EVIX"), fetchYahooDaily("QQQ")]);
+		const closes = qqqData.closes;
+		const last = closes[closes.length - 1];
+		const high252 = Math.max(...closes.slice(-252));
+		const sma200 = closes.slice(-200).reduce((sum, value) => sum + value, 0) / 200;
+		const indicators: MarketIndicators = {
+			vix: vixData.price,
+			qqqDrawdownPercent: (last / high252 - 1) * 100,
+			qqqRsi: computeRsi(closes),
+			qqqDeviation200Percent: (last / sma200 - 1) * 100,
+			conditions: [],
+			conditionCount: 0,
+		};
+		indicators.conditions = [
+			fearScore < 10,
+			indicators.vix >= VIX_THRESHOLD,
+			indicators.qqqDrawdownPercent <= QQQ_DRAWDOWN_THRESHOLD_PERCENT,
+			indicators.qqqRsi <= QQQ_RSI_THRESHOLD,
+			indicators.qqqDeviation200Percent <= QQQ_DEVIATION200_THRESHOLD_PERCENT,
+		];
+		indicators.conditionCount = indicators.conditions.filter(Boolean).length;
+		return indicators;
+	} catch (error) {
+		console.error("Failed to fetch market indicators", error);
+		return null;
+	}
+}
+
+function buildIndicatorsSection(indicators: MarketIndicators, fearScore: number): string {
+	const mark = (on: boolean) => (on ? "🔴" : "⚪");
+	const c = indicators.conditions;
+
+	return `\n\n🧭 *복합 조건 ${indicators.conditionCount}/5 점등*
+- ${mark(c[0])} 공포지수 ${formatScore(fearScore)} (기준 10 미만)
+- ${mark(c[1])} VIX ${indicators.vix.toFixed(1)} (기준 40 이상)
+- ${mark(c[2])} QQQ 252일 고점 대비 ${indicators.qqqDrawdownPercent.toFixed(1)}% (기준 -30% 이하)
+- ${mark(c[3])} QQQ RSI ${indicators.qqqRsi.toFixed(1)} (기준 30 이하)
+- ${mark(c[4])} QQQ 200일선 이격 ${indicators.qqqDeviation200Percent.toFixed(1)}% (기준 -20% 이하)`;
 }
 
 async function fetchKospiNightFutures(): Promise<KospiNightFuturesQuote> {
@@ -249,6 +356,10 @@ async function getStoredIndex(env: WorkerEnv): Promise<StoredFearAndGreedIndex |
 
 	return {
 		score: storedIndex.score,
+		anchorScore: typeof storedIndex.anchorScore === "number" ? storedIndex.anchorScore : storedIndex.score,
+		anchorDate: typeof storedIndex.anchorDate === "string" ? storedIndex.anchorDate : (typeof storedIndex.date === "string" ? storedIndex.date : "unknown"),
+		stageLevel: typeof storedIndex.stageLevel === "number" ? storedIndex.stageLevel : getStageLevel(storedIndex.score),
+		conditionCount: typeof storedIndex.conditionCount === "number" ? storedIndex.conditionCount : 0,
 		rating: typeof storedIndex.rating === "string" ? storedIndex.rating : "unknown",
 		date: typeof storedIndex.date === "string" ? storedIndex.date : "unknown",
 		updatedAt: typeof storedIndex.updatedAt === "string" ? storedIndex.updatedAt : "unknown",
@@ -256,11 +367,24 @@ async function getStoredIndex(env: WorkerEnv): Promise<StoredFearAndGreedIndex |
 	};
 }
 
-async function storeIndex(env: WorkerEnv, data: FearAndGreedResponse, formattedDate: string, source: RunSource): Promise<void> {
+async function storeIndex(
+	env: WorkerEnv,
+	data: FearAndGreedResponse,
+	formattedDate: string,
+	source: RunSource,
+	anchorScore: number,
+	anchorDate: string,
+	stageLevel: number,
+	conditionCount: number,
+): Promise<void> {
 	await env.FEAR_AND_GREED_KV.put(
 		LAST_INDEX_KEY,
 		JSON.stringify({
 			score: data.fear_and_greed.score,
+			anchorScore,
+			anchorDate,
+			stageLevel,
+			conditionCount,
 			rating: data.fear_and_greed.rating,
 			date: formattedDate,
 			updatedAt: new Date().toISOString(),
@@ -278,6 +402,8 @@ async function getStoredKospiNightFutures(env: WorkerEnv): Promise<StoredKospiNi
 
 	return {
 		price: storedFutures.price,
+		anchorPrice: typeof storedFutures.anchorPrice === "number" ? storedFutures.anchorPrice : storedFutures.price,
+		anchorDate: typeof storedFutures.anchorDate === "string" ? storedFutures.anchorDate : (typeof storedFutures.date === "string" ? storedFutures.date : "unknown"),
 		changePercent: typeof storedFutures.changePercent === "number" ? storedFutures.changePercent : 0,
 		sessionDate: typeof storedFutures.sessionDate === "string" ? storedFutures.sessionDate : "unknown",
 		date: typeof storedFutures.date === "string" ? storedFutures.date : "unknown",
@@ -292,11 +418,15 @@ async function storeKospiNightFutures(
 	sessionDate: string,
 	formattedDate: string,
 	source: RunSource,
+	anchorPrice: number,
+	anchorDate: string,
 ): Promise<void> {
 	await env.FEAR_AND_GREED_KV.put(
 		LAST_KOSPI_NIGHT_FUTURES_KEY,
 		JSON.stringify({
 			price: quote.currentPrice,
+			anchorPrice,
+			anchorDate,
 			changePercent: quote.changePercent,
 			sessionDate,
 			date: formattedDate,
@@ -331,7 +461,7 @@ async function processFearAndGreedIndex(env: WorkerEnv, source: RunSource, dryRu
 
 	if (!storedIndex) {
 		if (!dryRun) {
-			await storeIndex(env, data, formattedDate, source);
+			await storeIndex(env, data, formattedDate, source, currentScore, formattedDate, getStageLevel(currentScore), 0);
 		}
 
 		return {
@@ -347,24 +477,51 @@ async function processFearAndGreedIndex(env: WorkerEnv, source: RunSource, dryRu
 		};
 	}
 
-	const difference = currentScore - storedIndex.score;
-	const shouldNotify = Math.abs(difference) >= NOTIFICATION_THRESHOLD;
+	const indicators = await fetchMarketIndicators(currentScore);
+	const difference = currentScore - storedIndex.anchorScore;
+	const stageLevel = getStageLevel(currentScore);
+	const stageEntered = stageLevel > storedIndex.stageLevel;
+	const stageRecovered = storedIndex.stageLevel > 0 && stageLevel === 0;
+	const conditionIncreased = indicators !== null && indicators.conditionCount > storedIndex.conditionCount;
+	const shouldNotify =
+		Math.abs(difference) >= NOTIFICATION_THRESHOLD || stageEntered || stageRecovered || conditionIncreased;
 
 	if (shouldNotify && !dryRun) {
-		const message = buildMessage(data, formattedDate, storedIndex, difference);
+		const stageNote = stageEntered
+			? `공포지수 ${STAGE_THRESHOLDS[stageLevel - 1]} 미만 단계 진입`
+			: stageRecovered
+				? "공포지수 20 이상 회복"
+				: null;
+		const message =
+			buildMessage(
+				data,
+				formattedDate,
+				{ ...storedIndex, score: storedIndex.anchorScore, date: storedIndex.anchorDate },
+				difference,
+				stageNote,
+			) + (indicators ? buildIndicatorsSection(indicators, currentScore) : "");
 
 		await sendTelegramMessage(env, message);
 	}
 
 	if (!dryRun) {
-		await storeIndex(env, data, formattedDate, source);
+		await storeIndex(
+			env,
+			data,
+			formattedDate,
+			source,
+			shouldNotify ? currentScore : storedIndex.anchorScore,
+			shouldNotify ? formattedDate : storedIndex.anchorDate,
+			stageLevel,
+			indicators ? indicators.conditionCount : storedIndex.conditionCount,
+		);
 	}
 
 	return {
 		formattedDate,
 		currentScore,
 		currentRating,
-		previousScore: storedIndex.score,
+		previousScore: storedIndex.anchorScore,
 		previousDate: storedIndex.date,
 		difference,
 		notified: shouldNotify && !dryRun,
@@ -411,7 +568,7 @@ async function processKospiNightFutures(env: WorkerEnv, source: RunSource, dryRu
 
 	if (!storedFutures || storedFutures.sessionDate !== sessionDate) {
 		if (!dryRun) {
-			await storeKospiNightFutures(env, quote, sessionDate, formattedDate, source);
+			await storeKospiNightFutures(env, quote, sessionDate, formattedDate, source, currentPrice, formattedDate);
 		}
 
 		return {
@@ -430,18 +587,32 @@ async function processKospiNightFutures(env: WorkerEnv, source: RunSource, dryRu
 		};
 	}
 
-	const difference = currentPrice - storedFutures.price;
-	const differencePercent = (difference / storedFutures.price) * 100;
+	const difference = currentPrice - storedFutures.anchorPrice;
+	const differencePercent = (difference / storedFutures.anchorPrice) * 100;
 	const shouldNotify = Math.abs(differencePercent) >= KOSPI_NIGHT_FUTURES_NOTIFICATION_THRESHOLD_PERCENT;
 
 	if (shouldNotify && !dryRun) {
-		const message = buildKospiNightFuturesMessage(quote, formattedDate, storedFutures, difference, differencePercent);
+		const message = buildKospiNightFuturesMessage(
+			quote,
+			formattedDate,
+			{ ...storedFutures, price: storedFutures.anchorPrice, date: storedFutures.anchorDate },
+			difference,
+			differencePercent,
+		);
 
 		await sendTelegramMessage(env, message);
 	}
 
 	if (!dryRun) {
-		await storeKospiNightFutures(env, quote, sessionDate, formattedDate, source);
+		await storeKospiNightFutures(
+			env,
+			quote,
+			sessionDate,
+			formattedDate,
+			source,
+			shouldNotify ? currentPrice : storedFutures.anchorPrice,
+			shouldNotify ? formattedDate : storedFutures.anchorDate,
+		);
 	}
 
 	return {
@@ -449,7 +620,7 @@ async function processKospiNightFutures(env: WorkerEnv, source: RunSource, dryRu
 		formattedDate,
 		currentPrice,
 		changePercent: quote.changePercent,
-		previousPrice: storedFutures.price,
+		previousPrice: storedFutures.anchorPrice,
 		previousDate: storedFutures.date,
 		difference,
 		differencePercent,
